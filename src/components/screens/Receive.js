@@ -1,5 +1,5 @@
 import { __, _n, sprintf } from '@wordpress/i18n';
-import { useEffect, useState } from '@wordpress/element';
+import { useEffect, useRef, useState } from '@wordpress/element';
 import { useNavigate } from 'react-router-dom';
 import { Layout } from '../Layout';
 import { api } from '../../utils/api';
@@ -49,6 +49,8 @@ export const Receive = () => {
 	const [ waiting, setWaiting ] = useState( null );
 	const [ copied, setCopied ] = useState( '' );
 	const [ profile, setProfile ] = useState( '' );
+	const [ unreachable, setUnreachable ] = useState( '' );
+	const misses = useRef( 0 );
 
 	// The same helper the source's Deliver screen uses. This screen's whole job is handing two
 	// strings to another machine, and it drew them as text somebody had to select by hand.
@@ -80,8 +82,35 @@ export const Receive = () => {
 
 		const look = () => {
 			api.import.pull.offer().then( ( response ) => {
-				if ( live && ! response.failed && response.offered ) {
+				if ( ! live || response.failed ) {
+					return;
+				}
+
+				if ( response.offered ) {
 					setWaiting( response );
+				}
+
+				// The ask is the first request this site makes to the source — pairing only
+				// proved the other direction — and when it failed the reason was dropped, so the
+				// screen said "Waiting" for as long as anybody watched it. Three misses in a row
+				// (about fifteen seconds) rather than one, so a single dropped request does not
+				// send somebody off to download a package by hand; and it clears itself the
+				// moment the source answers again.
+				if ( response.linked && false === response.reachable ) {
+					misses.current += 1;
+
+					if ( misses.current >= 3 ) {
+						setUnreachable(
+							response.error ||
+								__(
+									'The source did not answer.',
+									'nfd-site-migrator'
+								)
+						);
+					}
+				} else {
+					misses.current = 0;
+					setUnreachable( '' );
 				}
 			} );
 
@@ -306,7 +335,7 @@ export const Receive = () => {
 						{ __( 'Paired with ', 'nfd-site-migrator' ) }
 						<span className="nfd-sm-mono">{ status.paired }</span>
 					</p>
-					{ ! waiting && (
+					{ ! waiting && ! unreachable && (
 						<p>
 							{ __(
 								'Waiting for it to build and offer the package. It will appear here when it does — keep this tab open.',
@@ -314,6 +343,42 @@ export const Receive = () => {
 							) }
 						</p>
 					) }
+				</div>
+			) }
+
+			{ ! waiting && unreachable && (
+				<div
+					className="nfd-sm-note nfd-sm-note--warn"
+					id="nfd-sm-source-unreachable"
+				>
+					<p>
+						<strong>
+							{ __(
+								'This site cannot reach the source, so an offer from it will not show up here.',
+								'nfd-site-migrator'
+							) }
+						</strong>
+					</p>
+					<p className="nfd-sm-mono">{ unreachable }</p>
+					<p>
+						{ __(
+							'The source reached this site to pair, but this site has to call back to fetch the package, and something is stopping that. Move it by hand instead: on the source, open “Other ways to deliver this” and choose “Download the package instead”, keep the files together in one folder, then import them here. This screen keeps checking, and an offer still appears if the source becomes reachable.',
+							'nfd-site-migrator'
+						) }
+					</p>
+					<div className="nfd-sm-actions">
+						<button
+							type="button"
+							className="nfd-sm-btn nfd-sm-btn--primary"
+							id="nfd-sm-unreachable-import"
+							onClick={ () => navigate( '/import' ) }
+						>
+							{ __(
+								'Upload the package here',
+								'nfd-site-migrator'
+							) }
+						</button>
+					</div>
 				</div>
 			) }
 

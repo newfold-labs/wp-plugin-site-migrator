@@ -644,6 +644,19 @@ function wp_remote_get( $url, $args = array() ) {
 	return \array_shift( Fixture::$http );
 }
 
+/**
+ * The same queue, for callers that name their method. `LinkedSource` asks with GET and claims with
+ * POST through one function, and the method is recorded so a test can tell which it was.
+ *
+ * @param string $url  Requested URL.
+ * @param array  $args Request arguments.
+ *
+ * @return array|WP_Error
+ */
+function wp_remote_request( $url, $args = array() ) {
+	return wp_remote_get( $url, $args );
+}
+
 function wp_remote_retrieve_response_code( $response ) {
 	return isset( $response['response']['code'] ) ? $response['response']['code'] : 0;
 }
