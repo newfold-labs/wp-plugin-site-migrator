@@ -185,6 +185,16 @@ class TransferController extends Controller {
 	 * @return bool|\WP_Error
 	 */
 	public function check_link( $request ) {
+		// Before the verdict, so the 404 is uncacheable too. That 404 is what every ask gets until
+		// somebody presses Offer, and WordPress sends no-cache headers only to signed-in users —
+		// so a page cache in front of this site kept serving it after the offer was made, and the
+		// destination sat on "Waiting" with nothing to say why.
+		\nocache_headers();
+
+		if ( ! \defined( 'DONOTCACHEPAGE' ) ) {
+			\define( 'DONOTCACHEPAGE', true ); // phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedConstantFound -- the page-cache convention.
+		}
+
 		if ( ! Link::verify( (string) $request->get_header( 'x-nfd-sm-link' ) ) ) {
 			return $this->not_found();
 		}

@@ -113,12 +113,26 @@ class LinkedSource {
 
 		$answer = self::request( $state, 'GET' );
 
+		// `reachable` separates the ordinary wait from a broken one. Pairing only ever proved that
+		// the source can reach this site; this is the first request in the other direction, and
+		// a firewall in front of the source fails it every five seconds for as long as the screen
+		// is open. A 404 in JSON came from the source's own REST API, so it is reachable and
+		// simply has nothing on offer yet — anything else is worth telling somebody about.
 		if ( isset( $answer['error'] ) ) {
-			return \array_merge( array( 'offered' => false ), $answer );
+			return \array_merge(
+				array(
+					'offered'   => false,
+					'reachable' => isset( $answer['status'] ) && 404 === $answer['status'] && ! empty( $answer['json'] ),
+				),
+				\array_diff_key( $answer, array( 'json' => true ) )
+			);
 		}
 
 		return \array_merge(
-			array( 'offered' => ! empty( $answer['body']['offered'] ) ),
+			array(
+				'offered'   => ! empty( $answer['body']['offered'] ),
+				'reachable' => true,
+			),
 			(array) $answer['body']
 		);
 	}
@@ -169,9 +183,15 @@ class LinkedSource {
 		$bases = '' !== $state['base'] ? array( $state['base'] ) : \nfd_sm_rest_bases( $state['url'] );
 		$last  = array( 'error' => 'The source did not answer.' );
 
+		// A page cache or CDN in front of the source keys on the URL and ignores the token header,
+		// so the 404 it answered before Offer was pressed went on being served after it. A fresh
+		// query argument on every ask is a different URL to any cache, whatever it is configured
+		// to honour; the source's own no-cache headers cover the ones that listen.
+		$args = 'GET' === $method ? array( 'nfd_sm_fresh' => \bin2hex( \random_bytes( 6 ) ) ) : array();
+
 		foreach ( $bases as $base ) {
 			$response = \wp_remote_request(
-				\nfd_sm_rest_url( $base, 'transfer/handoff' ),
+				\nfd_sm_rest_url( $base, 'transfer/handoff', $args ),
 				array(
 					'method'    => $method,
 					'timeout'   => 20,
@@ -179,6 +199,7 @@ class LinkedSource {
 					'headers'   => array(
 						Link::HEADER    => $state['token'],
 						'X-NFD-SM-From' => \get_site_url(),
+						'Cache-Control' => 'no-cache',
 					),
 				)
 			);
@@ -206,17 +227,52 @@ class LinkedSource {
 			// trying the other URL shape would only ask the same server the same question.
 			if ( $json ) {
 				return array(
-					'error'  => 404 === $status
-						? 'The source is not offering a package to this site at the moment.'
-						: \sprintf( 'The source answered with status %d.', $status ),
+					'error'  => self::explain( $status, true ),
 					'status' => $status,
+					'json'   => true,
 				);
 			}
 
-			$last = array( 'error' => \sprintf( 'The source answered with status %d.', $status ) );
+			$last = array(
+				'error'  => self::explain( $status, false ),
+				'status' => $status,
+			);
 		}
 
 		return $last;
+	}
+
+	/**
+	 * Say why the source turned this site away, in terms somebody can act on.
+	 *
+	 * A bare status code sent people looking at this plugin, when the usual cause is something
+	 * standing in front of the source that never lets the request reach it.
+	 *
+	 * @param int  $status HTTP status.
+	 * @param bool $json   Whether the answer came from the source's REST API.
+	 *
+	 * @return string
+	 */
+	protected static function explain( $status, $json ) {
+		if ( $json && 404 === $status ) {
+			return 'The source is not offering a package to this site at the moment.';
+		}
+
+		if ( $json && \in_array( $status, array( 401, 403 ), true ) ) {
+			return \sprintf(
+				'The source’s REST API refused this site (status %d). A security plugin there is probably limiting the REST API to signed-in users.',
+				$status
+			);
+		}
+
+		if ( ! $json && \in_array( $status, array( 401, 403, 406, 429, 503 ), true ) ) {
+			return \sprintf(
+				'Something in front of the source — a firewall, CDN or bot protection — refused this site (status %d) before WordPress saw the request.',
+				$status
+			);
+		}
+
+		return \sprintf( 'The source answered with status %d.', $status );
 	}
 
 	/**
